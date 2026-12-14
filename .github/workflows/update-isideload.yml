@@ -1,0 +1,90 @@
+name: Update isideload
+
+on:
+  schedule:
+    - cron: '37 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: update-isideload
+
+jobs:
+  update:
+    if: github.repository == 'yuu1111/iloader' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Resolve the fork's main commit
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rev=$(gh api repos/yuu1111/isideload/commits/main --jq .sha)
+          [[ $rev =~ ^[0-9a-f]{40}$ ]]
+          branch="deps/isideload-$rev"
+          open=$(gh pr list --repo yuu1111/iloader --base main --state open --limit 1000 \
+            --json headRefName,headRepositoryOwner \
+            --jq '.[] | select(.headRepositoryOwner.login == "yuu1111") | .headRefName | select(startswith("deps/isideload-"))')
+          if [[ -n $open ]]; then exit 0; fi
+          prior=$(gh api "repos/yuu1111/iloader/pulls?base=main&head=yuu1111:$branch&state=all" --jq length)
+          if [[ $prior != 0 ]]; then exit 0; fi
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Update the pinned revision and Cargo.lock
+        if: steps.resolve.outputs.rev != ''
+        id: update
+        working-directory: src-tauri
+        env:
+          REV: ${{ steps.resolve.outputs.rev }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, tomllib
+          from pathlib import Path
+          path = Path('Cargo.toml')
+          text = path.read_text()
+          dep = tomllib.loads(text)['dependencies']['isideload']
+          if dep['git'] != 'https://github.com/yuu1111/isideload.git' or not re.fullmatch('[0-9a-f]{40}', dep['rev']):
+              raise SystemExit('Expected a pinned yuu1111/isideload dependency')
+          if text.count(dep['rev']) != 1:
+              raise SystemExit('Ambiguous isideload revision')
+          path.write_text(text.replace(dep['rev'], os.environ['REV']))
+          PY
+          if git diff --quiet -- Cargo.toml; then exit 0; fi
+          cargo update --workspace
+          grep -Fxq "source = \"git+https://github.com/yuu1111/isideload.git?rev=$REV#$REV\"" Cargo.lock
+          git diff --check
+          echo 'changed=true' >> "$GITHUB_OUTPUT"
+
+      - name: Open a pull request only in yuu1111/iloader
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.resolve.outputs.branch }}
+          REV: ${{ steps.resolve.outputs.rev }}
+        run: |
+          set -euo pipefail
+          git add -- src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Update isideload to $REV"
+          fork=https://github.com/yuu1111/iloader.git
+          if [[ -n $(git ls-remote --heads "$fork" "refs/heads/$BRANCH") ]]; then
+            git fetch --no-tags --depth=1 "$fork" "refs/heads/$BRANCH"
+            git diff --exit-code HEAD FETCH_HEAD
+          else
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+              push "$fork" "HEAD:refs/heads/$BRANCH"
+          fi
+          gh pr create --repo yuu1111/iloader --base main --head "$BRANCH" \
+            --title "Update isideload to $REV" \
+            --body "Review the dependency and lockfile update: https://github.com/yuu1111/isideload/commit/$REV"

@@ -1,0 +1,88 @@
+name: Fork Windows MSI
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'yuu1111/iloader'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Only release a matching tag at the tip of main
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          [[ $version =~ ^[0-9]+[.][0-9]+[.][0-9]+$ && $GITHUB_REF_NAME == "v$version" ]]
+      - uses: ilammy/msvc-dev-cmd@v1
+      - run: choco install strawberryperl make --no-progress -y
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun i --frozen-lockfile
+      - run: |
+          bun tauri build --bundles msi --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $msi = @(Get-ChildItem src-tauri/target/release/bundle/msi -Filter '*_x64_*.msi')
+          if ($msi.Count -ne 1) { throw 'Expected one x64 MSI' }
+          Copy-Item $msi[0].FullName iloader-windows-x64.msi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          path: iloader-windows-x64.msi
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.repository == 'yuu1111/iloader' && github.event_name == 'push' && github.ref_type == 'tag'
+    environment: windows-updater
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: fork-windows-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64
+      - name: Install the pinned signing CLI outside the source tree
+        run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/signer" @tauri-apps/cli@2.13.0
+      - name: Sign the MSI and bind its version
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          "$RUNNER_TEMP/signer/node_modules/.bin/tauri" signer sign --app-version "${GITHUB_REF_NAME#v}" iloader-windows-x64.msi >/dev/null
+      - run: node .github/windows-update.mjs
+      - name: Publish only after validating all assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=yuu1111/iloader
+          test "$(gh api "repos/$repo/commits/main" --jq .sha)" = "$(git rev-parse HEAD)"
+          gh release create "$GITHUB_REF_NAME" --repo "$repo" --verify-tag --latest \
+            --title "iloader $GITHUB_REF_NAME (Windows x64 fork)" \
+            --notes 'Unofficial fork. Tauri updater signature, not Windows Authenticode.' \
+            iloader-windows-x64.msi iloader-windows-x64.msi.sig latest.json

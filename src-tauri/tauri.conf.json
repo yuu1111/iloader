@@ -25,9 +25,10 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUwRDc0NjBERkEzN0U1MzYKUldRMjVUZjZEVWJYNFA0eWtoOGRyRFBtc3BnN20zWFpzbmVNaiswVmhlNm9GUzFzTjRPYmxSaHIK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI3NUE5OTBDNDc1MTkzMjAKUldRZ2sxRkhESmxhSnk2QzY1OGFOQnBaVnM3cnNJWHM2V0xtZ1dlUFk1RUtsazg2VG1JTXR6RG4K",
+      "requireSignedVersion": true,
       "endpoints": [
-        "https://github.com/nab138/iloader/releases/latest/download/latest.json"
+        "https://github.com/yuu1111/iloader/releases/latest/download/latest.json"
       ]
     }
   },
