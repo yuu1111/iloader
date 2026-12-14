@@ -1,0 +1,30 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "forkProcessing": "enabled",
+  "enabledManagers": [
+    "cargo",
+    "npm",
+    "github-actions"
+  ],
+  "dependencyDashboard": {
+    "enabled": false
+  },
+  "automerge": false,
+  "prConcurrentLimit": 3,
+  "prHourlyLimit": 2,
+  "lockFileMaintenance": {
+    "enabled": false
+  },
+  "packageRules": [
+    {
+      "description": "The fork-only update-isideload workflow owns the pinned Git revision.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchDepNames": [
+        "isideload"
+      ],
+      "enabled": false
+    }
+  ]
+}

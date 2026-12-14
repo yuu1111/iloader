@@ -22,11 +22,10 @@ pub struct DeviceInfo {
     pub version: String,
 }
 
-#[derive(Deserialize, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
 pub struct DeviceInfoWithPairing {
     pub info: DeviceInfo,
-    pub pairing: Vec<u8>,
+    pub pairing: crate::pairing::PairingFiles,
 }
 
 pub type DeviceInfoMutex = Mutex<Option<DeviceInfoWithPairing>>;

@@ -28,6 +28,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           [[ $version =~ ^[0-9]+[.][0-9]+[.][0-9]+$ && $GITHUB_REF_NAME == "v$version" ]]
+          IFS=. read -r major minor patch <<< "$version"
+          (( major <= 255 && minor <= 255 && patch <= 65535 && patch % 1000 > 0 ))
       - uses: ilammy/msvc-dev-cmd@v1
       - run: choco install strawberryperl make --no-progress -y
       - uses: oven-sh/setup-bun@v2

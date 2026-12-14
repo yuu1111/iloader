@@ -70,7 +70,7 @@ pub async fn sideload(
             app_path.into(),
             true,
             None::<fn(f32) -> std::future::Ready<()>>,
-            Some(&device.pairing),
+            Some(&device.pairing.default),
         )
         .await?;
 

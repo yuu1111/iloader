@@ -1,6 +1,6 @@
 [package]
 name = "iloader"
-version = "2.4.5"
+version = "2.4.5001"
 description = "User-friendly sideloader"
 authors = ["nab138"]
 edition = "2024"
@@ -23,7 +23,7 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 idevice = { version = "0.1.68", features = ["usbmuxd", "house_arrest", "afc", "core_device_proxy", "remote_pairing", "tcp", "tunnel_tcp_stack", "xpc", "rsd", "pair"] }
-isideload = { git = "https://github.com/yuu1111/isideload.git", rev = "04031df07bfb02ee6d978bb57d78a089218663fe", features = ["fs-storage"] }
+isideload = { git = "https://github.com/yuu1111/isideload.git", rev = "63f683068c4de04cc4578b1e096153fef486b77b", features = ["fs-storage"] }
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "linux-native-sync-persistent"] }
 tauri-plugin-store = "2"
 futures = "0.3.34"

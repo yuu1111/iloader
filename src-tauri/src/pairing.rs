@@ -35,15 +35,30 @@ struct PairingStorageEntry {
 
 static PAIRING_STORAGE: OnceLock<Mutex<PairingStorageEntry>> = OnceLock::new();
 
+const LIVE_CONTAINER_PAIRING: &str = "SideStore/Documents/ALTPairingFile.mobiledevicepairing";
+
+#[derive(Clone)]
+pub struct PairingFiles {
+    pub default: Vec<u8>,
+    remote: Option<Vec<u8>>,
+}
+
+impl PairingFiles {
+    fn for_path(&self, path: &str) -> &[u8] {
+        // SideStore cannot infer a single protocol when importing a combined plist.
+        if path == LIVE_CONTAINER_PAIRING {
+            return self.remote.as_deref().unwrap_or(&self.default);
+        }
+        &self.default
+    }
+}
+
 const PAIRING_APPS: &[(&str, &str)] = &[
     (
         "SideStore",
         "ALTPairingFile.mobiledevicepairing;PairingFile_RemoteRP.plist;PairingFile_Lockdown.plist",
     ),
-    (
-        "LiveContainer",
-        "SideStore/Documents/ALTPairingFile.mobiledevicepairing",
-    ),
+    ("LiveContainer", LIVE_CONTAINER_PAIRING),
     ("Feather", "pairingFile.plist"),
     ("StikDebug", "pairingFile.plist"),
     ("StikDebug (Sideloaded)", "pairingFile.plist"),
@@ -172,7 +187,7 @@ async fn generate_rppairing(
 }
 
 pub async fn place_file(
-    pairing: Vec<u8>,
+    pairing: PairingFiles,
     provider: &dyn IdeviceProvider,
     bundle_id: String,
     path: String,
@@ -188,7 +203,7 @@ pub async fn place_file(
 
     let files = path.split(';').map(|s| s.trim()).filter(|s| !s.is_empty());
     for file in files {
-        place_individual_file(&mut afc_client, pairing.clone(), file.to_string()).await?;
+        place_individual_file(&mut afc_client, pairing.for_path(file), file.to_string()).await?;
     }
 
     Ok(())
@@ -196,7 +211,7 @@ pub async fn place_file(
 
 async fn place_individual_file(
     afc_client: &mut AfcClient,
-    pairing: Vec<u8>,
+    pairing: &[u8],
     path: String,
 ) -> Result<(), AppError> {
     afc_client
@@ -219,7 +234,7 @@ async fn place_individual_file(
             AppError::HouseArrest("Failed to open file on device".into(), e.to_string())
         })?;
 
-    file.write_entire(&pairing)
+    file.write_entire(pairing)
         .await
         .map_err(|e| AppError::HouseArrest("Failed to write pairing file".into(), e.to_string()))?;
     file.close()
@@ -273,7 +288,7 @@ pub async fn export_pairing_cmd(
     if let Some(save_path) = save_path
         && let Some(save_path) = save_path.as_path()
     {
-        tokio::fs::write(save_path, &device.pairing)
+        tokio::fs::write(save_path, &device.pairing.default)
             .await
             .map_err(|e| {
                 AppError::Filesystem("Failed to write pairing file".into(), e.to_string())
@@ -328,7 +343,7 @@ pub async fn pairing_file(
     device: &DeviceInfo,
     usbmuxd: &mut UsbmuxdConnection,
     cancel: CancellationToken,
-) -> Result<Vec<u8>, AppError> {
+) -> Result<PairingFiles, AppError> {
     let provider = get_provider(device).await?;
 
     let lockdown_plist = tokio::select! {
@@ -346,7 +361,10 @@ pub async fn pairing_file(
                 "Invalid lockdown plist".into(),
             )
         })?;
-        return Ok(plist_to_xml_bytes(&lockdown_dict));
+        return Ok(PairingFiles {
+            default: plist_to_xml_bytes(&lockdown_dict),
+            remote: None,
+        });
     }
 
     let cache_key = format!("rppairing1.1_file_{}", device.udid);
@@ -357,9 +375,9 @@ pub async fn pairing_file(
         })
     })?;
 
-    let rppairing_plist = if let Some(cached) = cached_rppairing {
+    let (rppairing_plist, remote) = if let Some(cached) = cached_rppairing {
         match plist::Value::from_reader_xml(std::io::Cursor::new(&cached)) {
-            Ok(plist) => plist,
+            Ok(plist) => (plist, cached),
             Err(e) => {
                 warn!(
                     "Cached RPPairing is invalid for device {}, regenerating: {}",
@@ -383,7 +401,7 @@ pub async fn pairing_file(
                         })
                 })?;
 
-                generated_plist
+                (generated_plist, generated_bytes)
             }
         }
     } else {
@@ -404,7 +422,7 @@ pub async fn pairing_file(
                 .map_err(|e| AppError::Storage("Failed to store RPPairing".into(), e.to_string()))
         })?;
 
-        generated_plist
+        (generated_plist, generated_bytes)
     };
 
     if cancel.is_cancelled() {
@@ -416,7 +434,10 @@ pub async fn pairing_file(
         :< rppairing_plist,
     });
 
-    Ok(plist_to_xml_bytes(&pairing_plist))
+    Ok(PairingFiles {
+        default: plist_to_xml_bytes(&pairing_plist),
+        remote: Some(remote),
+    })
 }
 
 #[tauri::command]
@@ -524,6 +545,14 @@ pub async fn installed_pairing_apps(
     Ok(result)
 }
 
+fn sidestore_target(live_container: bool) -> &'static str {
+    if live_container {
+        "LiveContainer"
+    } else {
+        "SideStore"
+    }
+}
+
 pub async fn get_sidestore_info(
     device: &DeviceInfo,
     live_container: bool,
@@ -552,7 +581,7 @@ pub async fn get_sidestore_info(
             .and_then(|x| x.get("CFBundleDisplayName").and_then(|x| x.as_string()))
             .ok_or(AppError::Misc("Failed to parse installed apps".to_string()))?;
 
-        if n == "SideStore" || (live_container && n == "LiveContainer") {
+        if n == sidestore_target(live_container) {
             return Ok(Some(PairingAppInfo {
                 name: n.to_string(),
                 bundle_id: bundle_id.to_string(),
@@ -586,4 +615,38 @@ fn is_ios_version_below(version: &str, target_major: u32, target_minor: u32) -> 
     let major = parse_version_component(parts.next());
     let minor = parse_version_component(parts.next());
     (major, minor) < (target_major, target_minor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_container_receives_remote_only_even_when_sidestore_is_present() {
+        let files = PairingFiles {
+            default: b"combined".to_vec(),
+            remote: Some(b"remote".to_vec()),
+        };
+        let path = PAIRING_APPS
+            .iter()
+            .find(|(name, _)| *name == sidestore_target(true))
+            .unwrap()
+            .1;
+        assert_eq!(
+            path,
+            "SideStore/Documents/ALTPairingFile.mobiledevicepairing"
+        );
+        assert_eq!(files.for_path(path), b"remote");
+        assert_eq!(sidestore_target(false), "SideStore");
+        assert_eq!(files.for_path("pairingFile.plist"), b"combined");
+    }
+
+    #[test]
+    fn live_container_keeps_lockdown_on_older_ios() {
+        let files = PairingFiles {
+            default: b"lockdown".to_vec(),
+            remote: None,
+        };
+        assert_eq!(files.for_path(LIVE_CONTAINER_PAIRING), b"lockdown");
+    }
 }
